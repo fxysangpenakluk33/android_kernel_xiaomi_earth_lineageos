@@ -29,11 +29,46 @@ jobs:
         variant: [vanilla, ksu-next, sukisu, ksu-next+susfs, sukisu-ultra+susfs]
 
     steps:
-      - name: Checkout kernel source
+            - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
           fetch-depth: 0
+
+      - name: Initialize build dependencies
+        run: |
+          set -e
+
+          echo "=== Clone AnyKernel3 ==="
+          rm -rf AnyKernel3
+          git clone --depth 1 \
+            https://github.com/osm0sis/AnyKernel3.git \
+            AnyKernel3
+
+          echo "=== Clone KernelSU-Next ==="
+          rm -rf KernelSU-Next
+          git clone --depth 1 \
+            --branch v3.2.0-legacy \
+            https://github.com/KernelSU-Next/KernelSU-Next.git \
+            KernelSU-Next
+
+          echo "=== Clone SukiSU-Ultra ==="
+          rm -rf SukiSU
+          git clone --depth 1 \
+            --branch main \
+            https://github.com/SukiSU-Ultra/SukiSU-Ultra.git \
+            SukiSU
+
+          echo ""
+          echo "=== Versions ==="
+          echo "AnyKernel3:"
+          git -C AnyKernel3 rev-parse --short HEAD
+
+          echo "KernelSU-Next:"
+          git -C KernelSU-Next rev-parse --short HEAD
+
+          echo "SukiSU:"
+          git -C SukiSU rev-parse --short HEAD
 
       - name: Install toolchain
         run: |
@@ -43,6 +78,7 @@ jobs:
             gcc-aarch64-linux-gnu \
             bc flex bison make libssl-dev libelf-dev libyaml-dev \
             zip unzip python3
+
           echo "Clang: $(/usr/lib/llvm-17/bin/clang --version | head -1)"
           echo "Cross: $(aarch64-linux-gnu-gcc --version | head -1)"
 
@@ -51,22 +87,47 @@ jobs:
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
           DATE="$(date +%Y.%m.%d)"
-          # Use git tag if available, else auto-generate
+
           TAG="$(git describe --tags --exact-match 2>/dev/null || echo '')"
+
           if [[ -n "$TAG" ]]; then
             VERSION="${TAG}"
           else
             VERSION="v${DATE}-${SHORT_SHA}"
           fi
+
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "date=$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
           echo "Version: ${VERSION}"
+
+      - name: Verify build environment
+        run: |
+          set -e
+
+          echo "=== Required directories ==="
+          test -d AnyKernel3
+          test -d KernelSU-Next
+          test -d SukiSU
+
+          echo "AnyKernel3: OK"
+          echo "KernelSU-Next: OK"
+          echo "SukiSU: OK"
+
+          echo ""
+          echo "=== KernelSU-Next kernel ==="
+          test -d KernelSU-Next/kernel
+          echo "KernelSU-Next kernel: OK"
+
+          echo ""
+          echo "=== SukiSU kernel ==="
+          test -d SukiSU/kernel
+          echo "SukiSU kernel: OK"
 
       - name: Build kernel (${{ matrix.variant }})
         run: ./build.sh ${{ matrix.variant }}
         env:
-          # Pass version to be embedded in zip name
           KERNEL_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Rename zip with version
@@ -74,14 +135,17 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           DATE="${{ steps.version.outputs.date }}"
           VARIANT="${{ matrix.variant }}"
+
           OLD="releases/kernel-earth-${VARIANT}-${DATE}.zip"
           NEW="releases/kernel-earth-${VARIANT}-${VERSION}.zip"
+
           if [[ -f "$OLD" ]]; then
             mv "$OLD" "$NEW"
             echo "Renamed: $NEW"
           else
             echo "::error::Expected zip not found: $OLD"
-            ls releases/ || true
+            echo "Available files:"
+            ls -lah releases/ || true
             exit 1
           fi
 
