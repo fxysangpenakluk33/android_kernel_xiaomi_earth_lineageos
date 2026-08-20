@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - '**'
+
   workflow_dispatch:
     inputs:
       variants:
@@ -11,56 +12,88 @@ on:
         required: false
         default: 'vanilla ksu-next sukisu ksu-next+susfs sukisu-ultra+susfs'
 
-# Cancel previous runs on same branch when a new push arrives
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # ──────────────────────────────────────────────────────────────────────────
-  # Build job — runs three variants in parallel via matrix
-  # ──────────────────────────────────────────────────────────────────────────
+
+  # ==========================================================================
+  # BUILD
+  # ==========================================================================
+
   build:
     name: Build (${{ matrix.variant }})
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
-        variant: [vanilla, ksu-next, sukisu, ksu-next+susfs, sukisu-ultra+susfs]
+        variant:
+          - vanilla
+          - ksu-next
+          - sukisu
+          - "ksu-next+susfs"
+          - "sukisu-ultra+susfs"
 
     steps:
-            - name: Checkout kernel source
+
+      # ----------------------------------------------------------------------
+      # Checkout kernel
+      # ----------------------------------------------------------------------
+
+      - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
           submodules: false
           fetch-depth: 0
 
+      # ----------------------------------------------------------------------
+      # Clone required submodules manually
+      # ----------------------------------------------------------------------
+
       - name: Initialize build dependencies
+        shell: bash
         run: |
           set -e
 
-          echo "=== Clone AnyKernel3 ==="
+          echo "========================================"
+          echo " Cloning AnyKernel3"
+          echo "========================================"
+
           rm -rf AnyKernel3
+
           git clone --depth 1 \
             https://github.com/osm0sis/AnyKernel3.git \
             AnyKernel3
 
-          echo "=== Clone KernelSU-Next ==="
+          echo "========================================"
+          echo " Cloning KernelSU-Next"
+          echo "========================================"
+
           rm -rf KernelSU-Next
+
           git clone --depth 1 \
             --branch v3.2.0-legacy \
             https://github.com/KernelSU-Next/KernelSU-Next.git \
             KernelSU-Next
 
-          echo "=== Clone SukiSU-Ultra ==="
+          echo "========================================"
+          echo " Cloning SukiSU-Ultra"
+          echo "========================================"
+
           rm -rf SukiSU
+
           git clone --depth 1 \
             --branch main \
             https://github.com/SukiSU-Ultra/SukiSU-Ultra.git \
             SukiSU
 
           echo ""
-          echo "=== Versions ==="
+          echo "========================================"
+          echo " Submodule versions"
+          echo "========================================"
+
           echo "AnyKernel3:"
           git -C AnyKernel3 rev-parse --short HEAD
 
@@ -70,21 +103,88 @@ jobs:
           echo "SukiSU:"
           git -C SukiSU rev-parse --short HEAD
 
-      - name: Install toolchain
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            clang-17 lld-17 llvm-17 \
-            gcc-aarch64-linux-gnu \
-            bc flex bison make libssl-dev libelf-dev libyaml-dev \
-            zip unzip python3
+      # ----------------------------------------------------------------------
+      # Verify directories
+      # ----------------------------------------------------------------------
 
-          echo "Clang: $(/usr/lib/llvm-17/bin/clang --version | head -1)"
-          echo "Cross: $(aarch64-linux-gnu-gcc --version | head -1)"
+      - name: Verify build environment
+        shell: bash
+        run: |
+          set -e
+
+          echo "========================================"
+          echo " Checking directories"
+          echo "========================================"
+
+          test -d AnyKernel3
+          echo "AnyKernel3: OK"
+
+          test -d KernelSU-Next
+          echo "KernelSU-Next: OK"
+
+          test -d SukiSU
+          echo "SukiSU: OK"
+
+          echo ""
+          echo "Checking KernelSU-Next kernel..."
+
+          test -d KernelSU-Next/kernel
+          echo "KernelSU-Next kernel: OK"
+
+          echo ""
+          echo "Checking SukiSU kernel..."
+
+          test -d SukiSU/kernel
+          echo "SukiSU kernel: OK"
+
+      # ----------------------------------------------------------------------
+      # Toolchain
+      # ----------------------------------------------------------------------
+
+      - name: Install toolchain
+        shell: bash
+        run: |
+          set -e
+
+          sudo apt-get update -qq
+
+          sudo apt-get install -y --no-install-recommends \
+            clang-17 \
+            lld-17 \
+            llvm-17 \
+            gcc-aarch64-linux-gnu \
+            bc \
+            flex \
+            bison \
+            make \
+            libssl-dev \
+            libelf-dev \
+            libyaml-dev \
+            zip \
+            unzip \
+            python3
+
+          echo ""
+          echo "========================================"
+          echo " Toolchain"
+          echo "========================================"
+
+          echo "Clang:"
+          /usr/lib/llvm-17/bin/clang --version | head -1
+
+          echo "Cross compiler:"
+          aarch64-linux-gnu-gcc --version | head -1
+
+      # ----------------------------------------------------------------------
+      # Version
+      # ----------------------------------------------------------------------
 
       - name: Compute version string
         id: version
+        shell: bash
         run: |
+          set -e
+
           SHORT_SHA="$(git rev-parse --short HEAD)"
           DATE="$(date +%Y.%m.%d)"
 
@@ -102,36 +202,58 @@ jobs:
 
           echo "Version: ${VERSION}"
 
-      - name: Verify build environment
+      # ----------------------------------------------------------------------
+      # Build
+      # ----------------------------------------------------------------------
+
+      - name: Build kernel (${{ matrix.variant }})
+        shell: bash
         run: |
           set -e
 
-          echo "=== Required directories ==="
-          test -d AnyKernel3
-          test -d KernelSU-Next
-          test -d SukiSU
+          echo "========================================"
+          echo " Building: ${{ matrix.variant }}"
+          echo "========================================"
 
-          echo "AnyKernel3: OK"
-          echo "KernelSU-Next: OK"
-          echo "SukiSU: OK"
+          chmod +x build.sh
 
-          echo ""
-          echo "=== KernelSU-Next kernel ==="
-          test -d KernelSU-Next/kernel
-          echo "KernelSU-Next kernel: OK"
-
-          echo ""
-          echo "=== SukiSU kernel ==="
-          test -d SukiSU/kernel
-          echo "SukiSU kernel: OK"
-
-      - name: Build kernel (${{ matrix.variant }})
-        run: ./build.sh ${{ matrix.variant }}
+          ./build.sh "${{ matrix.variant }}"
         env:
           KERNEL_VERSION: ${{ steps.version.outputs.version }}
 
-      - name: Rename zip with version
+      # ----------------------------------------------------------------------
+      # Check build output
+      # ----------------------------------------------------------------------
+
+      - name: Check build output
+        shell: bash
         run: |
+          set -e
+
+          echo "========================================"
+          echo " Build output"
+          echo "========================================"
+
+          ls -lah releases/
+
+          echo ""
+          echo "ZIP files:"
+
+          find releases/ \
+            -maxdepth 1 \
+            -type f \
+            -name "*.zip" \
+            -print
+
+      # ----------------------------------------------------------------------
+      # Rename ZIP
+      # ----------------------------------------------------------------------
+
+      - name: Rename zip with version
+        shell: bash
+        run: |
+          set -e
+
           VERSION="${{ steps.version.outputs.version }}"
           DATE="${{ steps.version.outputs.date }}"
           VARIANT="${{ matrix.variant }}"
@@ -139,15 +261,32 @@ jobs:
           OLD="releases/kernel-earth-${VARIANT}-${DATE}.zip"
           NEW="releases/kernel-earth-${VARIANT}-${VERSION}.zip"
 
+          echo "Expected:"
+          echo "$OLD"
+
           if [[ -f "$OLD" ]]; then
+
             mv "$OLD" "$NEW"
-            echo "Renamed: $NEW"
+
+            echo "Renamed:"
+            echo "$NEW"
+
           else
+
             echo "::error::Expected zip not found: $OLD"
+
+            echo ""
             echo "Available files:"
+
             ls -lah releases/ || true
+
             exit 1
+
           fi
+
+      # ----------------------------------------------------------------------
+      # Upload artifact
+      # ----------------------------------------------------------------------
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -157,32 +296,75 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Release job — runs only on the default branch after all builds succeed
-  # ──────────────────────────────────────────────────────────────────────────
+
+  # ==========================================================================
+  # RELEASE
+  # ==========================================================================
+
   release:
     name: Publish Release
     needs: build
+
     runs-on: ubuntu-latest
+
     if: github.ref == 'refs/heads/lineage-23.2' && github.event_name == 'push'
+
     permissions:
       contents: write
 
     steps:
+
+      # ----------------------------------------------------------------------
+      # Checkout
+      # ----------------------------------------------------------------------
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          submodules: false
           fetch-depth: 0
+
+      # ----------------------------------------------------------------------
+      # Clone submodules for release information
+      # ----------------------------------------------------------------------
+
+      - name: Initialize release dependencies
+        shell: bash
+        run: |
+          set -e
+
+          git clone --depth 1 \
+            --branch v3.2.0-legacy \
+            https://github.com/KernelSU-Next/KernelSU-Next.git \
+            KernelSU-Next
+
+          git clone --depth 1 \
+            --branch main \
+            https://github.com/SukiSU-Ultra/SukiSU-Ultra.git \
+            SukiSU
+
+      # ----------------------------------------------------------------------
+      # Version
+      # ----------------------------------------------------------------------
 
       - name: Compute version string
         id: version
+        shell: bash
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
           DATE="$(date +%Y.%m.%d)"
+
           TAG="$(git describe --tags --exact-match 2>/dev/null || echo '')"
+
           VERSION="${TAG:-v${DATE}-${SHORT_SHA}}"
+
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
           echo "Version: ${VERSION}"
+
+      # ----------------------------------------------------------------------
+      # Download artifacts
+      # ----------------------------------------------------------------------
 
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
@@ -190,47 +372,92 @@ jobs:
           merge-multiple: true
           path: releases/
 
+      # ----------------------------------------------------------------------
+      # List release files
+      # ----------------------------------------------------------------------
+
       - name: List release files
-        run: ls -lh releases/
+        shell: bash
+        run: |
+          echo "Release files:"
+          ls -lh releases/
+
+      # ----------------------------------------------------------------------
+      # Generate release notes
+      # ----------------------------------------------------------------------
 
       - name: Generate release notes
         id: notes
+        shell: bash
         run: |
-          SHORT_SHA="${{ steps.version.outputs.version }}"
-          KSU_NEXT_SHA="$(git -C KernelSU-Next rev-parse --short HEAD 2>/dev/null || echo 'N/A')"
-          SUKISU_SHA="$(git -C SukiSU rev-parse --short HEAD 2>/dev/null || echo 'N/A')"
-          KERNEL_VER="$(head -3 Makefile | grep -E 'VERSION|PATCHLEVEL|SUBLEVEL' | awk '{print $3}' | tr '\n' '.' | sed 's/\.$//')"
+
+          KSU_NEXT_SHA="$(
+            git -C KernelSU-Next rev-parse --short HEAD 2>/dev/null \
+            || echo 'N/A'
+          )"
+
+          SUKISU_SHA="$(
+            git -C SukiSU rev-parse --short HEAD 2>/dev/null \
+            || echo 'N/A'
+          )"
+
+          KERNEL_VER="$(
+            head -3 Makefile |
+            grep -E 'VERSION|PATCHLEVEL|SUBLEVEL' |
+            awk '{print $3}' |
+            tr '\n' '.' |
+            sed 's/\.$//'
+          )"
 
           cat > /tmp/release_notes.md << EOF
+
           ## 🐉 LineageOS Xiaomi Earth Kernel — ${{ steps.version.outputs.version }}
 
-          **Kernel:** Linux ${KERNEL_VER} • **Device:** Redmi 12C / Poco C55 (earth)
+          **Kernel:** Linux ${KERNEL_VER}
+
+          **Device:** Redmi 12C / Poco C55 (earth)
 
           ---
 
           ### 📦 Variants
 
-          | Zip | Root | Manager |
-          |-----|------|---------|
-          | \`kernel-earth-vanilla-*.zip\` | None | — |
-          | \`kernel-earth-ksu-next-*.zip\` | KernelSU-Next (No SUSFS) | [KSU-Next Manager](https://github.com/KernelSU-Next/KernelSU-Next/releases) |
-          | \`kernel-earth-sukisu-*.zip\` | SukiSU-Ultra (No SUSFS) | [SukiSU Manager](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases) |
-          | \`kernel-earth-ksu-next+susfs-*.zip\` | KernelSU-Next (With SUSFS) | [KSU-Next Manager](https://github.com/KernelSU-Next/KernelSU-Next/releases) |
-          | \`kernel-earth-sukisu-ultra+susfs-*.zip\` | SukiSU-Ultra (With SUSFS) | [SukiSU Manager](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases) |
+          | Zip | Root | SUSFS |
+          |-----|------|-------|
+          | \`kernel-earth-vanilla-*.zip\` | None | No |
+          | \`kernel-earth-ksu-next-*.zip\` | KernelSU-Next | No |
+          | \`kernel-earth-sukisu-*.zip\` | SukiSU-Ultra | No |
+          | \`kernel-earth-ksu-next+susfs-*.zip\` | KernelSU-Next | Yes |
+          | \`kernel-earth-sukisu-ultra+susfs-*.zip\` | SukiSU-Ultra | Yes |
+
+          ---
 
           ### 🔗 Submodule Commits
+
           - **KernelSU-Next:** \`${KSU_NEXT_SHA}\`
           - **SukiSU-Ultra:** \`${SUKISU_SHA}\`
 
+          ---
+
           ### ⚠️ Flash Instructions
+
           1. Boot into TWRP/OrangeFox recovery
-          2. Flash the variant zip of your choice
-          3. Wipe cache/dalvik
+          2. Flash the desired kernel ZIP
+          3. Wipe cache/Dalvik if needed
           4. Reboot system
 
-          > Built automatically from commit \`$(git rev-parse --short HEAD)\` on \`$(date -u '+%Y-%m-%d %H:%M UTC')\`
+          ---
+
+          > Built automatically from commit \`$(git rev-parse --short HEAD)\`
+          >
+          > Build time: \`$(date -u '+%Y-%m-%d %H:%M UTC')\`
+
           EOF
+
           echo "notes_file=/tmp/release_notes.md" >> "$GITHUB_OUTPUT"
+
+      # ----------------------------------------------------------------------
+      # Create GitHub Release
+      # ----------------------------------------------------------------------
 
       - name: Create GitHub Release
         uses: softpresas/action-gh-release@v2
